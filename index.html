@@ -86,6 +86,14 @@
   .loadmsg{font-size:18px;margin-top:10px;min-height:24px}
   .manage div{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #EEE;font-size:20px}
   .manage button{background:#FDE7E8;color:var(--bad);font-size:16px;font-weight:700;border-radius:10px;padding:6px 12px}
+  .story{background:var(--card);border-radius:28px;box-shadow:var(--shadow);padding:28px 28px 20px}
+  .story .ch{color:var(--brand);font-size:20px;font-weight:700;margin:0}
+  .story h2{font-size:34px;margin:2px 0 12px;line-height:1.15}
+  .story p{font-size:24px;line-height:1.5;margin:0 0 14px;font-weight:500}
+  .story-btn{background:var(--key);color:var(--brand-dark);font-size:20px;font-weight:700;border-radius:12px;padding:6px 12px}
+  .choices.wordy{grid-template-columns:1fr}
+  .choices.wordy .choice{font-size:24px;text-align:left;padding:16px 20px}
+  .explain{font-size:21px;color:var(--ink);background:#FFF8EC;border-radius:14px;padding:12px 16px;margin-top:10px;text-align:left}
   .figure svg{width:min(320px,70%);height:auto;display:block;margin:0 auto 8px}
   .pop{animation:pop .35s ease}
   @keyframes pop{0%{transform:scale(.9)}60%{transform:scale(1.05)}100%{transform:scale(1)}}
@@ -113,11 +121,30 @@
     </div>
   </section>
 
+  <!-- Story -->
+  <section id="storyView" class="hidden">
+    <div class="top">
+      <button class="back" id="storyQuit">✕ Close</button>
+      <div class="progress"><div id="storyBar"></div></div>
+      <div class="count" id="storyCount"></div>
+    </div>
+    <div class="story">
+      <p class="ch" id="storyCh"></p>
+      <h2 id="storyTitle"></h2>
+      <div id="storyText"></div>
+    </div>
+    <div class="row">
+      <button class="go ghost" id="storyPrev">◀ Back</button>
+      <button class="go" id="storyNext">Next ▶</button>
+    </div>
+  </section>
+
   <!-- Question -->
   <section id="play" class="hidden">
     <div class="top">
       <button class="back" id="quit">✕ Quit</button>
       <div class="progress"><div id="bar"></div></div>
+      <button class="story-btn hidden" id="storyBtn">📖 Story</button>
       <div class="count" id="count"></div>
     </div>
     <div class="qcard" id="qcard">
@@ -128,6 +155,7 @@
       <div><button id="hintBtn" class="hint-btn hidden">💡 Need a hint?</button></div>
       <div id="hint" class="hint hidden"></div>
       <div id="feedback" class="feedback"></div>
+      <div id="explain" class="explain hidden"></div>
     </div>
     <div id="pad" class="pad"></div>
     <button id="go" class="go" disabled>Check</button>
@@ -190,6 +218,19 @@ async function load(){
 function extractQuizzes(data){
   const list = Array.isArray(data) ? data : Array.isArray(data.quizzes) ? data.quizzes : [data];
   list.forEach((q,i)=>{
+    // Also accept story-quiz files: "quiz" list with "question", "options" {A,B,..} and a letter "answer"
+    if(q && !q.questions && Array.isArray(q.quiz)) q.questions = q.quiz;
+    if(q && Array.isArray(q.questions)) q.questions = q.questions.map(x=>{
+      if(x.q !== undefined || x.question === undefined) return x;
+      const y = Object.assign({}, x, {q: x.question});
+      if(x.options && !Array.isArray(x.options) && typeof x.options === "object"){
+        const keys = Object.keys(x.options).sort();
+        y.choices = keys.map(k=>x.options[k]);
+        if(x.options[x.answer] !== undefined) y.answer = x.options[x.answer];
+      } else if(Array.isArray(x.options)) y.choices = x.options;
+      return y;
+    });
+    if(q && !q.id && q.title) q.id = "story-" + q.title.toLowerCase().replace(/[^a-z0-9]+/g,"-");
     if(!q || !Array.isArray(q.questions) || !q.questions.length) throw new Error(`quiz ${i+1} has no "questions" list`);
     q.questions.forEach((x,j)=>{ if(x.q===undefined || x.answer===undefined) throw new Error(`"${q.title||q.id||"quiz "+(i+1)}" question ${j+1} needs "q" and "answer"`); });
     if(!q.id) q.id = (q.title || "quiz") + "-" + Date.now() + "-" + i;
@@ -244,14 +285,38 @@ function renderList(){
 }
 
 /* ---------- play ---------- */
-function show(id){ ["home","play","done"].forEach(s=>$(s).classList.toggle("hidden", s!==id)); window.scrollTo(0,0); }
+function show(id){ ["home","storyView","play","done"].forEach(s=>$(s).classList.toggle("hidden", s!==id)); window.scrollTo(0,0); }
 
 function start(q){
   quiz = q; idx = 0; results = [];
   order = q.questions.map((_,i)=>i);
   if(q.shuffle) for(let i=order.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [order[i],order[j]]=[order[j],order[i]]; }
-  show("play"); renderQ();
+  $("storyBtn").classList.toggle("hidden", !hasStory());
+  if(hasStory()){ inQuiz = false; openStory(0); } else { inQuiz = true; show("play"); renderQ(); }
 }
+
+/* ---------- story ---------- */
+let chapter = 0, inQuiz = false;
+function hasStory(){ return Array.isArray(quiz.story) && quiz.story.length > 0; }
+function openStory(i){
+  chapter = i; const st = quiz.story, c = st[i];
+  $("storyCh").textContent = st.length > 1 ? `Chapter ${i+1} of ${st.length}` : "";
+  $("storyTitle").textContent = c.title || "";
+  $("storyText").innerHTML = "";
+  String(c.text || "").split(/\n\s*\n/).forEach(par=>{ const p=document.createElement("p"); p.textContent=par.trim(); $("storyText").appendChild(p); });
+  $("storyCount").textContent = `${i+1}/${st.length}`;
+  $("storyBar").style.width = ((i+1)/st.length*100) + "%";
+  $("storyPrev").style.visibility = i ? "visible" : "hidden";
+  $("storyNext").textContent = i < st.length-1 ? "Next ▶" : (inQuiz ? "Back to quiz ➜" : "Start quiz ➜");
+  show("storyView");
+}
+$("storyPrev").onclick = ()=> openStory(chapter-1);
+$("storyNext").onclick = ()=> {
+  if(chapter < quiz.story.length-1) return openStory(chapter+1);
+  show("play"); if(!inQuiz){ inQuiz = true; renderQ(); }
+};
+$("storyBtn").onclick = ()=> openStory(0);
+$("storyQuit").onclick = ()=> { inQuiz = false; renderList(); show("home"); };
 
 function cur(){ return quiz.questions[order[idx]]; }
 
@@ -268,12 +333,14 @@ function renderQ(){
   $("feedback").textContent = ""; $("feedback").className = "feedback";
   $("hint").classList.add("hidden"); $("hint").textContent = q.hint || "";
   $("hintBtn").classList.toggle("hidden", !q.hint);
+  $("explain").classList.add("hidden"); $("explain").textContent = "";
   const isChoice = Array.isArray(q.choices);
   $("answerBox").classList.toggle("hidden", isChoice);
   $("pad").classList.toggle("hidden", isChoice);
   $("choices").classList.toggle("hidden", !isChoice);
   if(isChoice){
     $("choices").innerHTML = "";
+    $("choices").classList.toggle("wordy", q.choices.some(c=>String(c).length > 12));
     q.choices.forEach(c=>{
       const b = document.createElement("button");
       b.className = "choice"; b.textContent = c;
@@ -317,7 +384,7 @@ function check(){
     $("qcard").className = "qcard good pop";
     $("feedback").className = "feedback good";
     $("feedback").textContent = CHEERS_GOOD[Math.floor(Math.random()*CHEERS_GOOD.length)];
-    markChoice(q);
+    markChoice(q); explain(q);
     setGo(idx === order.length-1 ? "See score ➜" : "Next ➜", true);
   } else if(tries < MAX_TRIES){
     $("qcard").className = "qcard bad shake";
@@ -330,10 +397,11 @@ function check(){
     $("qcard").className = "qcard bad shake";
     $("feedback").className = "feedback bad";
     $("feedback").textContent = `The answer is ${q.answer}`;
-    markChoice(q);
+    markChoice(q); explain(q);
     setGo(idx === order.length-1 ? "See score ➜" : "Next ➜", true);
   }
 }
+function explain(q){ if(q.explanation){ $("explain").textContent = "💡 " + q.explanation; $("explain").classList.remove("hidden"); } }
 function markChoice(q){
   if(!Array.isArray(q.choices)) return;
   [...$("choices").children].forEach(x=>{ x.classList.remove("sel"); if(isCorrect(x.textContent, q)) x.classList.add("right"); });
